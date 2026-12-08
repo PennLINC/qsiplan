@@ -81,10 +81,18 @@ ISSUE_CODES: dict[str, IssueSpec] = {
         'A JSON sidecar could not be parsed or is not an object.', 'error'
     ),
     'ambiguous-json-inheritance': _spec(
-        'Two sidecars at the same inheritance level both apply to a file.', 'error'
+        "Two sidecars in one directory both apply to a file and neither has the file's own name.",
+        'error',
     ),
     'ambiguous-gradient-inheritance': _spec(
-        'Two .bval/.bvec files at the same inheritance level both apply to a file.', 'error'
+        'Two .bval/.bvec files in one directory both apply to a file and neither has '
+        "the file's own name.",
+        'error',
+    ),
+    'sidecar-superseded': _spec(
+        'Several sidecars or gradient files in one directory apply to a file; the one '
+        "with the file's own name is used and the others are ignored for it.",
+        'warning',
     ),
     'intendedfor-absolute-path': _spec(
         'An IntendedFor entry is an absolute path (not portable BIDS); used as-is.', 'warning'

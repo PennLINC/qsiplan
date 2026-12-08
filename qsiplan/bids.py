@@ -185,6 +185,55 @@ def _inheritance_levels(path, root=None):
     return [root] + [parent for parent in reversed(path.parents) if root in parent.parents]
 
 
+def _select_at_level(matches, exact, level, path, extension):
+    """Choose among the files of one directory that apply to ``path``.
+
+    The BIDS inheritance principle allows at most one applicable file per
+    directory. Real datasets break that rule in one recurring, harmless way:
+    an image has a sidecar of its own name, and a less specific file beside it
+    also matches by inheritance. ``sub-01_T1w.json`` (the sidecar of
+    ``sub-01_T1w.nii.gz``) matches ``sub-01_rec-norm_T1w.nii.gz``, which has
+    ``sub-01_rec-norm_T1w.json``; a ``sub-01_dwi.bval`` shared by a complex
+    pair sits beside ``sub-01_part-mag_dwi.bval``. There the file with the
+    image's exact name is the one meant for it, so it is used alone and the
+    others in that directory are set aside for this image. They are not merged
+    in: a less specific sibling is usually another image's own sidecar, and
+    its values must not leak.
+
+    Without an exact-name file nothing says which candidate was meant, and the
+    lookup fails as before.
+
+    Parameters
+    ----------
+    matches : :obj:`list` of :obj:`pathlib.Path`
+        Every file in ``level`` that applies to ``path``.
+    exact : :obj:`list` of :obj:`pathlib.Path`
+        The members of ``matches`` whose entities equal ``path``'s.
+
+    Returns
+    -------
+    used : :obj:`list` of :obj:`pathlib.Path`
+        The file to use from this directory (empty when none applies).
+    superseded : :obj:`tuple` of :obj:`pathlib.Path`
+        The applicable files set aside in favor of the exact-name one.
+
+    Raises
+    ------
+    ValueError
+        If several files apply and not exactly one has ``path``'s own name.
+    """
+    if len(matches) <= 1:
+        return list(matches), ()
+    if len(exact) == 1:
+        return list(exact), tuple(sorted(match for match in matches if match != exact[0]))
+    names = ', '.join(sorted(match.name for match in matches))
+    raise ValueError(
+        f'Multiple {extension} files in {level} apply to {path}: {names}. '
+        'The BIDS inheritance principle allows at most one per directory, '
+        "and none of them has the image's own name."
+    )
+
+
 def find_associated_files(path, extension):
     """Find the files that apply to ``path`` under the BIDS inheritance principle.
 
@@ -210,8 +259,8 @@ def find_associated_files(path, extension):
     Raises
     ------
     ValueError
-        If more than one applicable file is found in a single directory, which
-        the BIDS specification forbids.
+        If more than one applicable file is found in a single directory and
+        none of them carries ``path``'s own name (see :func:`_select_at_level`).
     """
     target_entities, target_suffix, _ = _parse_bids_name(path)
 
@@ -221,6 +270,7 @@ def find_associated_files(path, extension):
             continue
 
         matches = []
+        exact = []
         for candidate in sorted(level.iterdir()):
             if not candidate.is_file():
                 continue
@@ -231,15 +281,11 @@ def find_associated_files(path, extension):
 
             if all(target_entities.get(key) == value for key, value in entities.items()):
                 matches.append(candidate)
+                if entities == target_entities:
+                    exact.append(candidate)
 
-        if len(matches) > 1:
-            raise ValueError(
-                f'Multiple {extension} files in {level} apply to {path}: '
-                f'{", ".join(match.name for match in matches)}. '
-                'The BIDS inheritance principle allows at most one per directory.'
-            )
-
-        associated_files.extend(matches)
+        used, _superseded = _select_at_level(matches, exact, level, path, extension)
+        associated_files.extend(used)
 
     return associated_files
 
@@ -275,6 +321,26 @@ class BIDSInheritanceIndex:
 
     def find(self, path, extension):
         """Applicable files, shallowest to most specific, for ``path``."""
+        return self.resolve(path, extension)[0]
+
+    def resolve(self, path, extension):
+        """Applicable files for ``path``, and the ones an exact-name file superseded.
+
+        Returns
+        -------
+        files : :obj:`list` of :obj:`pathlib.Path`
+            Applicable files, shallowest to most specific.
+        superseded : :obj:`list` of :obj:`tuple`
+            One ``(used, set_aside)`` pair for each directory where several
+            files applied and the one with ``path``'s own name was used alone
+            (see :func:`_select_at_level`). Empty for a dataset that follows
+            the inheritance principle.
+
+        Raises
+        ------
+        ValueError
+            If several files in one directory apply and none has ``path``'s own name.
+        """
         path = str(_norm(path))
         target_entities, target_suffix, _ = _parse_bids_name(path)
         entity_items = tuple(target_entities.items())
@@ -283,7 +349,9 @@ class BIDSInheritanceIndex:
             for size in range(len(entity_items) + 1)
             for subset in itertools.combinations(entity_items, size)
         )
+        own_entities = frozenset(entity_items)
         associated = []
+        superseded = []
         levels = self._levels.get(path)
         if levels is None:
             levels = _inheritance_levels(path, self._root)
@@ -291,14 +359,12 @@ class BIDSInheritanceIndex:
             matches = []
             for subset in entity_subsets:
                 matches.extend(self._candidates.get((level, extension, target_suffix, subset), ()))
-            if len(matches) > 1:
-                names = ', '.join(sorted(match.name for match in matches))
-                raise ValueError(
-                    f'Multiple {extension} files in {level} apply to {path}: {names}. '
-                    'The BIDS inheritance principle allows at most one per directory.'
-                )
-            associated.extend(matches)
-        return associated
+            exact = self._candidates.get((level, extension, target_suffix, own_entities), ())
+            used, set_aside = _select_at_level(matches, exact, level, path, extension)
+            if set_aside:
+                superseded.append((used[0], set_aside))
+            associated.extend(used)
+        return associated, superseded
 
 
 def find_bval(path):
