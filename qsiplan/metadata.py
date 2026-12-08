@@ -284,13 +284,40 @@ def resolve_intended_for(
     return tuple(resolved)
 
 
+def _note_superseded(path, kind, superseded, issues):
+    """Warn that same-directory files were set aside for an own-name file.
+
+    ``superseded`` is what :meth:`~.bids.BIDSInheritanceIndex.resolve` returns:
+    ``(used, set_aside)`` pairs, one per directory where it happened.
+    """
+    if not superseded:
+        return
+    used = ', '.join(file.name for file, _ in superseded)
+    ignored = ', '.join(file.name for _, set_aside in superseded for file in set_aside)
+    issues.append(
+        warning(
+            'sidecar-superseded',
+            f'More than one {kind} in one directory applies to {op.basename(path)}, '
+            'which the BIDS inheritance principle does not allow. '
+            f"Using the one with the image's own name ({used}) and ignoring {ignored} "
+            'for this image. Move or rename the ignored file to make the dataset valid.',
+            (path,),
+        )
+    )
+
+
 def _load_metadata(path, inheritance, issues, cache, invalid_sidecars):
-    """Load inherited JSON strictly, retaining curation errors as issues."""
+    """Load inherited JSON, retaining curation errors as issues.
+
+    Several sidecars in one directory that apply to ``path`` are an error,
+    unless one has ``path``'s own name: it is then used alone, with a warning.
+    """
     try:
-        sidecars = inheritance.find(path, '.json')
+        sidecars, superseded = inheritance.resolve(path, '.json')
     except ValueError as exc:
         issues.append(error('ambiguous-json-inheritance', str(exc), (path,)))
         return {}
+    _note_superseded(path, 'JSON sidecar', superseded, issues)
 
     metadata = {}
     for sidecar in sidecars:
@@ -409,11 +436,13 @@ def _record_from_file(
     bvec_file = None
     if datatype == 'dwi':
         try:
-            bvals = inheritance.find(path, '.bval')
-            bvecs = inheritance.find(path, '.bvec')
+            bvals, bval_superseded = inheritance.resolve(path, '.bval')
+            bvecs, bvec_superseded = inheritance.resolve(path, '.bvec')
         except ValueError as exc:
             issues.append(error('ambiguous-gradient-inheritance', str(exc), (path,)))
             bvals, bvecs = (), ()
+        else:
+            _note_superseded(path, 'gradient file', bval_superseded + bvec_superseded, issues)
         bval_file = str(bvals[-1]) if bvals else None
         bvec_file = str(bvecs[-1]) if bvecs else None
         shelled, shells, max_bval = _read_gradients(
@@ -650,7 +679,7 @@ def index_subject(
     layout : dataset catalog or layout-like object
         Supplies the dataset root and discovers fmap/anat files when
         ``subject_data`` lacks them. QSIPlan resolves sidecars itself in one
-        strict BIDS-inheritance pass.
+        BIDS-inheritance pass.
     subject_data : dict
         As produced by :func:`qsiprep.utils.bids.collect_data`: at minimum a
         ``'dwi'`` key listing this subject's DWI files; optional ``'fmap'``,

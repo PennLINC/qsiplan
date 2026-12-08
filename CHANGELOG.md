@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- A sidecar with an image's own name wins over a less specific one in the same directory.
+  When several `.json` (or `.bval`/`.bvec`) files in one directory applied to an image, the
+  grouping stopped with `ambiguous-json-inheritance` or `ambiguous-gradient-inheritance`,
+  as the BIDS inheritance principle allows one applicable file per directory. Two layouts
+  that break the rule are common and unambiguous: a prescan-normalized image beside the
+  plain one (`sub-01_T1w.json` also matches `sub-01_rec-norm_T1w.nii.gz`, which has
+  `sub-01_rec-norm_T1w.json`), and a gradient table shared by a complex pair beside one
+  named for the magnitude (`sub-01_dwi.bval` and `sub-01_part-mag_dwi.bval`). The file
+  with the image's own name is now used alone, the others in that directory are ignored
+  for that image (not merged in), and a `sidecar-superseded` warning names both. Without
+  an own-name file the error stands. Files in other directories inherit as before.
 - Fieldmaps that belong to another modality are left out of the grouping. A fieldmap no
   DWI links to is another modality's when its `B0FieldIdentifier` is named by an image
   outside `dwi/`, `fmap/` and `anat/` (a BOLD run's `B0FieldSource`, say), or when its
