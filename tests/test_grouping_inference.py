@@ -10,13 +10,17 @@ import dataclasses
 import os.path as op
 
 import pytest
+from bids.layout import BIDSLayout
 from grouping_scenarios import basenames, load_scenario
 
-from qsiplan import GroupingError, Provenance
+from qsiplan import GroupingError, Provenance, build_dwi_grouping, to_preproc_units
 from qsiplan.inference import build_grouping
 from qsiplan.methods import selection_for_config
 from qsiplan.models import CorrectionMethod
 from qsiplan.plan import compile_plan
+from qsiplan.report import _split_polarities
+from qsiplan.utils import generate_bids_skeleton
+from qsiplan.validation import blip_pair_polarities
 
 EDDY_TOPUP = selection_for_config('eddy', 'topup')
 EDDY_TOPUP_DRBUDDI = selection_for_config('eddy', 'topup+drbuddi')
@@ -292,6 +296,62 @@ def test_reshim_ignored(tmp_path):
     (concat,) = grouping.concatenation_groups.values()
     assert concat.output_name == 'sub-01'
     assert 'shims-ignored' in issue_codes(grouping.warnings)
+
+
+def test_reshim_ignored_blip_pairs(tmp_path):
+    """ignore_shims also applies when DRBUDDI pairs the blips."""
+    grouping = load_scenario('reshim', tmp_path, ignore_shims=True)
+
+    for selection in (TORTOISE_DRBUDDI, selection_for_config('eddy', 'drbuddi')):
+        (unit,) = to_preproc_units(grouping, selection)
+        assert len(unit.dwi_files) == 3
+        assert len(unit.estimation.sources) == 3
+        assert not plan_issues(grouping, selection)
+
+        # The report describes the same pair, with every series in it
+        up, down = _split_polarities(
+            grouping,
+            grouping.distortion_groups.values(),
+            next(iter(blip_pair_polarities(grouping, unit.estimation))),
+        )
+        assert sorted(path for group in up + down for path in group.dwi_files) == sorted(
+            unit.dwi_files
+        )
+
+
+def test_reshimmed_fieldmap_ignored(tmp_path):
+    """ignore_shims pairs a DWI with a reverse b=0 fieldmap of another shim."""
+
+    def image(pe_dir, shim, **metadata):
+        return {
+            'dir': 'AP' if pe_dir == 'j-' else 'PA',
+            'metadata': {
+                'PhaseEncodingDirection': pe_dir,
+                'TotalReadoutTime': 0.05,
+                'ShimSetting': shim,
+                **metadata,
+            },
+        }
+
+    session = {
+        'dwi': [{'suffix': 'dwi', **image('j-', [1.0, 2.0, 3.0])}],
+        'fmap': [
+            {
+                'suffix': 'epi',
+                **image('j', [1.0, 2.0, 4.0], IntendedFor=['dwi/sub-01_dir-AP_dwi.nii.gz']),
+            }
+        ],
+    }
+    generate_bids_skeleton(str(tmp_path / 'bids'), {'01': [session]})
+    layout = BIDSLayout(str(tmp_path / 'bids'), validate=False)
+    dwi_files = layout.get(suffix='dwi', extension='.nii.gz', return_type='file')
+
+    for ignore_shims in (False, True):
+        grouping = build_dwi_grouping(layout, {'dwi': dwi_files}, ignore_shims=ignore_shims)
+        (unit,) = to_preproc_units(grouping, TORTOISE_DRBUDDI)
+        codes = issue_codes(plan_issues(grouping, TORTOISE_DRBUDDI))
+        assert (unit.estimation is not None) == ignore_shims
+        assert ('drbuddi-no-opposing-pair' in codes) != ignore_shims
 
 
 def test_cross_axis_unpaired(tmp_path):

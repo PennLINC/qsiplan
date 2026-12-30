@@ -30,7 +30,7 @@ from .models import (
     FileRecord,
     derive_output_name,
 )
-from .validation import blip_pair_polarities, blip_sort_key
+from .validation import blip_pair_key, blip_pair_polarities, blip_sort_key
 
 #: Which sidecar suffixes name the GRE files of each estimation method.
 _GRE_SUFFIX = {
@@ -264,8 +264,7 @@ class PreprocUnit:
 
 def _blip_pair_key(grouping: DWIGrouping, path: str) -> tuple:
     """The blip-pair identity ``(pe_axis, readout_time, shim)`` of a source file."""
-    sig = grouping.files[path].signature
-    return (sig.pe_axis, sig.readout_time, sig.shim)
+    return blip_pair_key(grouping, grouping.files[path].signature)
 
 
 def _decomposes_pepolar_pairs(

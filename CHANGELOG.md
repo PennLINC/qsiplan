@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `--ignore shims` also applies when DRBUDDI pairs the blips. Images that differed only in
+  their `ShimSetting` were grouped together but still counted as separate blip groups, so
+  they drew `drbuddi-no-opposing-pair` or `drbuddi-only-infeasible` and DRBUDDI was not used.
 - A sidecar with an image's own name wins over a less specific one in the same directory.
   When several `.json` (or `.bval`/`.bvec`) files in one directory applied to an image, the
   grouping stopped with `ambiguous-json-inheritance` or `ambiguous-gradient-inheritance`,
