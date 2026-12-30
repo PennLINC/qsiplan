@@ -34,6 +34,7 @@ from .methods import HmcMethod, MethodSelection, SdcTool, selection_for_config
 from .models import CorrectionMethod, DWIGrouping
 from .plan import _fieldmapless_fallback
 from .validation import (
+    blip_pair_key,
     blip_pair_polarities,
     blip_sort_key,
     describe_blip_group,
@@ -176,13 +177,13 @@ def _unit_corrected(grouping: DWIGrouping, unit) -> dict[str, list[str]]:
     return corrected
 
 
-def _split_polarities(dgroups, pair_key: tuple):
+def _split_polarities(grouping: DWIGrouping, dgroups, pair_key: tuple):
     """Distortion groups in one blip pair (pe_axis, readout, shim), split into
     (blip-up, blip-down)."""
     up, down = [], []
     for dgroup in dgroups:
         sig = dgroup.signature
-        if (sig.pe_axis, sig.readout_time, sig.shim) != pair_key:
+        if blip_pair_key(grouping, sig) != pair_key:
             continue
         (up if sig.pe_polarity == 1 else down).append(dgroup)
     return up, down
@@ -674,7 +675,7 @@ def _describe_drbuddi_pairs(
             )
         axis_counts = Counter(key[0] for key in complete)
         for key in complete:
-            up, down = _split_polarities(dgroups, key)
+            up, down = _split_polarities(grouping, dgroups, key)
             up_names = ', '.join(dgroup.key for dgroup in up) or 'borrowed series'
             down_names = ', '.join(dgroup.key for dgroup in down) or 'borrowed series'
             where = f'the {key[0]} axis'

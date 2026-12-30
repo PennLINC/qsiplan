@@ -16,7 +16,7 @@ from __future__ import annotations
 import dataclasses
 from collections import defaultdict
 
-from .models import DWIGrouping, FieldmapEstimation
+from .models import DistortionSignature, DWIGrouping, FieldmapEstimation
 
 
 class GroupingError(RuntimeError):
@@ -323,6 +323,16 @@ def _pepolar_signature_count(grouping: DWIGrouping, estimation: FieldmapEstimati
     return len(signatures)
 
 
+def blip_pair_key(grouping: DWIGrouping, signature: DistortionSignature) -> tuple:
+    """The blip-pair identity ``(pe_axis, readout_time, shim)`` of a signature.
+
+    The shim is ``None`` when the policy ignores shims, so that series differing
+    only in their shim share one identity.
+    """
+    shim = None if grouping.policy.ignore_shims else signature.shim
+    return (signature.pe_axis, signature.readout_time, shim)
+
+
 def blip_pair_polarities(grouping: DWIGrouping, estimation: FieldmapEstimation) -> dict:
     """Blip-pair identity ``(pe_axis, readout_time, shim)`` -> polarities present.
 
@@ -337,7 +347,7 @@ def blip_pair_polarities(grouping: DWIGrouping, estimation: FieldmapEstimation) 
         record = grouping.files.get(path)
         if record is not None and record.is_epi_like and record.signature.pe_dir:
             sig = record.signature
-            polarities[(sig.pe_axis, sig.readout_time, sig.shim)].add(sig.pe_polarity)
+            polarities[blip_pair_key(grouping, sig)].add(sig.pe_polarity)
     return dict(polarities)
 
 
@@ -368,7 +378,7 @@ def dwi_blip_pairs(grouping: DWIGrouping, estimation: FieldmapEstimation) -> lis
         record = grouping.files.get(path)
         if record is not None and record.is_dwi and record.signature.pe_dir:
             sig = record.signature
-            polarities[(sig.pe_axis, sig.readout_time, sig.shim)].add(sig.pe_polarity)
+            polarities[blip_pair_key(grouping, sig)].add(sig.pe_polarity)
     return sorted((key for key, pols in polarities.items() if len(pols) == 2), key=blip_sort_key)
 
 
